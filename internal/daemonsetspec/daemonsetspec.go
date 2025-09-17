@@ -59,7 +59,7 @@ func MakeHollowDaemonSetSpec(cfg *cfgpkg.Config, name string, containersPerPod i
 	for i := 0; i < containersPerPod; i++ {
 		suffix := fmt.Sprintf("-%d", i)
 
-		nodeLabels := fmt.Sprintf("kubemark=true,incremental-test=true,daemonset=true,container-index=%d,run-id=%s", i, name)
+		nodeLabels := fmt.Sprintf("kubemark=true,incremental-test=true,worker=true,daemonset=true,container-index=%d,run-id=%s", i, name)
 		kubeletArgs := []string{
 			fmt.Sprintf("-log-file=/var/log/kubelet-$(POD_NAME)%s.log", suffix),
 			"-also-stdout=true",
