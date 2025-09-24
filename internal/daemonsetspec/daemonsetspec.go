@@ -53,7 +53,9 @@ func MakeHollowDaemonSetSpec(cfg *cfgpkg.Config, name string, containersPerPod i
 	}
 
 	// Environment vars common to all containers in a pod
-	dynamicEnv := []corev1.EnvVar{{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}}}
+	dynamicEnv := []corev1.EnvVar{
+		{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
+	}
 
 	var containers []corev1.Container
 	for i := 0; i < containersPerPod; i++ {
@@ -101,7 +103,52 @@ func MakeHollowDaemonSetSpec(cfg *cfgpkg.Config, name string, containersPerPod i
 			Resources:    corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("25Mi")}},
 		}
 
-		containers = append(containers, kubeletContainer, proxyContainer)
+		// Temp variables
+		ciliumImage := "acnpublic.azurecr.io/jshr-cilium/cilium:1.19dev-jshr-disablenetpol.0"
+		// ciliumImage := "acnpublic.azurecr.io/cilium/cilium@sha256:e4928bba38d72bec85c5115830579bfae2432b25376451aafa99bbfd32ddcb2e"
+		ciliumEnv := append([]corev1.EnvVar{}, dynamicEnv...) // <- ensures POD_NAME is present
+		ciliumEnv = append(ciliumEnv, corev1.EnvVar{Name: "CONTAINER_INDEX", Value: fmt.Sprintf("%d", i)})
+
+		// ciliumEnv = append(ciliumEnv, corev1.EnvVar{
+		// 	Name:  "K8S_NODE_NAME",
+		// 	Value: name + "$(POD_NAME)" + suffix,
+		// })
+		ciliumEnv = append(ciliumEnv, corev1.EnvVar{
+			Name:  "CILIUM_K8S_NAMESPACE",
+			Value: cfg.Namespace,
+		})
+		ciliumEnv = append(ciliumEnv, corev1.EnvVar{
+			Name:  "KUBERNETES_SERVICE_HOST",
+			Value: "172.20.0.1",
+		})
+		ciliumEnv = append(ciliumEnv, corev1.EnvVar{
+			Name:  "KUBERNETES_SERVICE_PORT",
+			Value: "443",
+		})
+		ciliumContainer := corev1.Container{
+			Name:    fmt.Sprintf("hollow-cilium%s", suffix),
+			Image:   ciliumImage,
+			Env:     ciliumEnv,
+			Command: []string{"/bin/sh", "-c"},
+			Args: []string{
+				fmt.Sprintf("export K8S_NODE_NAME=\"${POD_NAME}%s\"; exec cilium-agent "+
+					"--debug=true "+
+					"--ipam=kubernetes "+
+					"--enable-ipv6=false "+
+					"--monitor-aggregation=None "+
+					"--disable-endpoint-crd "+
+					"--enable-policy=never "+
+					"--kube-proxy-replacement=true "+
+					"--enable-l7-proxy=false", suffix),
+			},
+
+			VolumeMounts: kubeconfigMounts,
+			SecurityContext: &corev1.SecurityContext{
+				Privileged: func(b bool) *bool { return &b }(true),
+			},
+			Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("30m"), corev1.ResourceMemory: resource.MustParse("75Mi")}},
+		}
+		containers = append(containers, kubeletContainer, proxyContainer, ciliumContainer)
 	}
 
 	ds := &appsv1.DaemonSet{
